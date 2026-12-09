@@ -1,0 +1,2 @@
+dotnet-sdk>=10.0
+Raylib-cs==8.1.0
