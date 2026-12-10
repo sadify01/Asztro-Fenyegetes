@@ -8,13 +8,14 @@ enum Weapon
     Rocket,
     Mine,
     Machine,
+    Laser,
+    Flame,
 }
 
 enum PowerKind
 {
     Slow,
     Armor,
-    Mobility,
     Loot,
 }
 
@@ -23,11 +24,11 @@ sealed class Loadout
     public const int Max = 5;
     public const int PowerPrice = 70;
 
-    public static readonly string[] WeaponNames = ["Puska", "Sörét", "Átszúró", "Rakéta", "Akna", "Géppuska"];
-    public static readonly string[] PowerNames = ["Lassítás", "Páncél", "Hajtómű", "Zsákmány"];
+    public static readonly string[] WeaponNames = ["Puska", "Sörét", "Átszúró", "Rakéta", "Akna", "Géppuska", "Lézer", "Lángszóró"];
+    public static readonly string[] PowerNames = ["Fagyasztás", "Páncél", "Zsákmány"];
 
     public int Coins = 100_000_000;
-    public readonly bool[] Owned = [true, false, false, false, false, false];
+    public readonly bool[] Owned = [true, false, false, false, false, false, false, false];
     public readonly int[] Slots = [0, -1];
     public int Rate;
     public int ShotSpeed;
@@ -42,19 +43,26 @@ sealed class Loadout
     public int GunRate;
     public int GunSpray;
     public int GunCool;
+    public int LaserDamage;
+    public int LaserRate;
+    public int LaserSpeed;
+    public int FlameRange;
+    public int FlamePower;
     public int Health;
+    public int Engine;
     public int SlowStrength;
     public int SlowTime;
-    public readonly bool[] PowerOwned = new bool[4];
-    public readonly int[] PowerLevel = new int[4];
+    public int SlowSpread;
+    public readonly bool[] PowerOwned = new bool[3];
+    public readonly int[] PowerLevel = new int[3];
     public readonly int[] PowerSlots = [-1, -1];
 
     public float FireCooldown => 0.25f * MathF.Pow(0.82f, Rate);
     public float ShotSpeedScale => 1f + ShotSpeed * 0.2f;
     public float ShotDamageAmount => 25f * (1f + ShotDamage * 0.4f);
-    public float RocketReloadTime => MathF.Max(0.55f, 2.6f * MathF.Pow(0.78f, Reload));
+    public float RocketReloadTime => 3.6f * MathF.Pow(0.86f, Reload);
     public float RocketSpeedScale => 1f + RocketSpeed * 0.28f;
-    public float RocketDamageAmount => 90f * (1f + RocketDamage * 0.45f);
+    public float RocketDamageAmount => 150f * (1f + RocketDamage * 0.38f);
     public float TurnRate => 1.05f + Accuracy * 1.4f;
     public int SpreadCount => 3 + SpreadLevel;
     public float SpreadCooldown => 0.42f * MathF.Pow(0.9f, SpreadLevel);
@@ -73,13 +81,20 @@ sealed class Loadout
     public float GunRecover => 3.4f - GunCool * 0.36f;
     public float GunDamage => 7f;
     public float GunScale => 0.7f;
+    public float LaserInterval => 0.38f * MathF.Pow(0.9f, LaserRate);
+    public float LaserHit => 36f * (1f + LaserDamage * 0.28f);
+    public float LaserSpeedScale => 3.2f + LaserSpeed * 1.16f;
+    public float FlameReach => 2.5f + FlameRange * 0.7f;
+    public float FlameDps => 52f * (1f + FlamePower * 0.38f);
     public float MaxHp => 1000f * (1f + Health * 0.22f);
     public bool SlowOn => PowerSlots[0] == (int)PowerKind.Slow || PowerSlots[1] == (int)PowerKind.Slow;
-    public int SlowPercent => (int)MathF.Round((0.22f + SlowStrength * 0.10f) * 100f);
+    public int SlowPercent => (int)MathF.Round(30f + SlowStrength * 14f);
     public float SlowPace => SlowOn ? 1f - SlowPercent / 100f : 1f;
-    public float SlowSeconds => SlowOn ? 1.6f + SlowTime * 0.7f : 0f;
+    public float SlowHold => 1.6f + SlowTime * 0.7f;
+    public float SlowSeconds => SlowOn ? SlowHold : 0f;
+    public float SlowReach => 1.8f - SlowSpread * 0.25f;
     public float DamageTaken => PowerRank(PowerKind.Armor) is int armor ? MathF.Max(0.42f, 0.84f - armor * 0.08f) : 1f;
-    public float MoveScale => PowerRank(PowerKind.Mobility) is int move ? 1.18f + move * 0.14f : 1f;
+    public float MoveScale => 1f + Engine * 0.14f;
     public float LootScale => PowerRank(PowerKind.Loot) is int loot ? 1.15f + loot * 0.17f : 1f;
 
     public static int Price(int level) => (int)MathF.Round(18f * MathF.Pow(1.72f, level));
@@ -88,9 +103,11 @@ sealed class Loadout
     {
         1 => 100,
         2 => 140,
-        3 => 80,
+        3 => 240,
         4 => 110,
         5 => 150,
+        6 => 160,
+        7 => 190,
         _ => 0,
     };
 
@@ -491,11 +508,23 @@ sealed class Loadout
 
     public bool UpgradeGunCool() => Owned[(int)Weapon.Machine] && Upgrade(ref GunCool);
 
+    public bool UpgradeLaserDamage() => Owned[(int)Weapon.Laser] && Upgrade(ref LaserDamage);
+
+    public bool UpgradeLaserRate() => Owned[(int)Weapon.Laser] && Upgrade(ref LaserRate);
+
+    public bool UpgradeLaserSpeed() => Owned[(int)Weapon.Laser] && Upgrade(ref LaserSpeed);
+
+    public bool UpgradeFlameRange() => Owned[(int)Weapon.Flame] && Upgrade(ref FlameRange);
+
+    public bool UpgradeFlamePower() => Owned[(int)Weapon.Flame] && Upgrade(ref FlamePower);
+
     public bool UpgradeSlowStrength() => PowerOwned[(int)PowerKind.Slow] && Upgrade(ref SlowStrength);
 
     public bool UpgradeSlowTime() => PowerOwned[(int)PowerKind.Slow] && Upgrade(ref SlowTime);
 
-    public string Offer(string stat, int level) => level >= Max ? $"{stat}   Max" : $"{stat}   {level}/{Max}   {Price(level)}";
+    public bool UpgradeSlowSpread() => PowerOwned[(int)PowerKind.Slow] && Upgrade(ref SlowSpread);
+
+    public string Offer(string stat, int level) => level >= Max ? $"{stat}   Max" : $"{stat}   {Price(level)} érme";
 
     public string GearNote(int index)
     {
@@ -511,7 +540,9 @@ sealed class Loadout
                 2 => $"Átszúró: {Whole(PierceDamage)} sebzés, áthalad az ellenségeken.",
                 3 => $"Rakéta: {Whole(RocketDamageAmount)} sebzés, újratöltés {Secs(RocketReloadTime)}.",
                 4 => $"Akna: {Whole(MineDamage)} sebzés, egyszerre {MineCap} lehet kint.",
-                _ => $"Géppuska: {Whole(GunDamage)} sebzés, {Secs(GunInterval)} két lövés között. {Secs(GunSprayTime)} tűz után túlmelegszik, hűlés {Secs(GunRecover)}.",
+                5 => $"Géppuska: {Whole(GunDamage)} sebzés, {Secs(GunInterval)} két lövés között. {Secs(GunSprayTime)} tűz után túlmelegszik, hűlés {Secs(GunRecover)}.",
+                6 => $"Lézer: {Whole(LaserHit)} sebzés, sebesség ×{Mult(LaserSpeedScale)}, {Secs(LaserInterval)} két lövés között.",
+                _ => $"Lángszóró: {Whole(FlameDps)} sebzés másodpercenként, hatótáv {Mult(FlameReach)} hajóhossz. Minden hajót sebez a lángban, és leolvasztja a jeget.",
             };
         }
 
@@ -523,8 +554,7 @@ sealed class Loadout
 
         return power switch
         {
-            0 => $"Találat {SlowPercent}%-kal lassít, {Secs(1.6f + SlowTime * 0.7f)} ideig.",
-            1 => $"Páncél: {ArmorPercent}%-kal kevesebb sebzés.",
+            0 => $"Találat {SlowPercent}%-kal fagyaszt, {Secs(SlowHold)} ideig. Teljes fagy {Secs(SlowReach)} alatt egy normál hajón.",
             2 => $"Hajtómű: +{MovePercent}% mozgás.",
             _ => $"Zsákmány: +{LootPercent}% érme.",
         };
@@ -532,8 +562,9 @@ sealed class Loadout
 
     public int ArmorPercent => PercentOff(PowerLevel[(int)PowerKind.Armor], 0.84f, 0.08f, 0.42f);
 
-    public int MovePercent => (int)MathF.Round((0.18f + PowerLevel[(int)PowerKind.Mobility] * 0.14f) * 100f);
+    public int MovePercent => Engine * 14;
 
+    public bool UpgradeEngine() => Upgrade(ref Engine);
     public int LootPercent => (int)MathF.Round((0.15f + PowerLevel[(int)PowerKind.Loot] * 0.17f) * 100f);
 
     static int PercentOff(int level, float start, float step, float floor)
@@ -543,6 +574,12 @@ sealed class Loadout
     }
 
     public static string Whole(float value) => MathF.Round(value).ToString("0");
+
+    public static string Mult(float value)
+    {
+        string text = value.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+        return text.Replace('.', ',');
+    }
 
     public static string Secs(float seconds)
     {

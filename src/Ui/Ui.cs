@@ -6,6 +6,8 @@ static class UiSfx
     public static Action? MoveSoft;
     public static Action? Confirm;
     public static Action? Back;
+    public static Action? Pause;
+    public static Action? Short;
     static double moveSoftAt;
 
     public static void PlayMove() => Move?.Invoke();
@@ -23,6 +25,10 @@ static class UiSfx
     public static void PlayConfirm() => Confirm?.Invoke();
 
     public static void PlayBack() => Back?.Invoke();
+
+    public static void PlayPause() => Pause?.Invoke();
+
+    public static void PlayShort() => Short?.Invoke();
 }
 
 static class Ui
@@ -109,6 +115,13 @@ static class Ui
             return;
         }
 
+        if (kind == ButtonKind.Locked)
+        {
+            DrawRectangleRoundedLinesEx(bounds, round, 16, 1.25f, new Color(170, 176, 186, selected ? 80 : 36));
+            TextIn(font, label, bounds, size, new Color(150, 156, 166, selected ? 150 : 88));
+            return;
+        }
+
         if (kind == ButtonKind.Solid)
             DrawRectangleRounded(bounds, round, 16, selected ? new Color(236, 240, 246, 255) : new Color(236, 240, 246, 230));
         else
@@ -158,6 +171,7 @@ enum ButtonKind
     Solid,
     Ghost,
     Text,
+    Locked,
 }
 
 sealed class UiFrame

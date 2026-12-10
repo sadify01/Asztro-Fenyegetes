@@ -64,7 +64,7 @@ sealed class Mlg
     {
         InitAudioDevice();
         SetMasterVolume(0.8f);
-        string directory = Path.Combine(AppContext.BaseDirectory, "assets", "mlg");
+        string directory = Path.Combine(AppPaths.Root, "assets", "mlg");
         LoadPool(directory, "mlg-shot.mp3", 4);
         LoadPool(directory, "hitmarker.mp3", 6);
         foreach (string name in new[] { "kill.mp3", "win.mp3", "death.mp3" })
@@ -73,17 +73,18 @@ sealed class Mlg
         foreach (string name in new[] { "doritos.mp3", "dew.mp3", "illuminati.mp3", "frog.mp3", "airhorn.mp3", "sanic.mp3", "weed.mp3" })
             tracks[name] = LoadTrack(directory, name);
 
-        string sounds = Path.Combine(AppContext.BaseDirectory, "assets", "sounds");
+        string sounds = Path.Combine(AppPaths.Root, "assets", "sounds");
         LoadPool(sounds, "rocket-hit.mp3", 4);
         LoadPool(sounds, "bullet-hit.mp3", 4);
         LoadPool(sounds, "ship-explosion.mp3", 3);
         LoadPool(sounds, "mlg-explosion.mp3", 4);
         clips["boss-explosion.mp3"] = LoadClip(sounds, "boss-explosion.mp3");
         clips["huge-explosion.mp3"] = LoadClip(sounds, "huge-explosion.mp3");
+        LoadPool(sounds, "laser.mp3", 4);
         LoadPool(sounds, "shot.mp3", 8);
         LoadPool(sounds, "ui-move.mp3", 4);
         LoadPool(sounds, "ui-confirm.mp3", 3);
-        LoadPool(sounds, "ui-back.mp3", 2);
+        LoadPool(sounds, "ui-back.mp3", 4);
         rocketLaunches = new Sound[6];
         rocketLaunchBusy = new bool[6];
         for (int i = 0; i < rocketLaunches.Length; i++)
@@ -379,6 +380,8 @@ sealed class Mlg
 
     public void Gun() => PlayClip("shot.mp3", 0.16f);
 
+    public void Laser() => PlayClip("laser.mp3", 0.52f);
+
     public int PlayRocketLaunch()
     {
         if (!ready || rocketLaunches.Length == 0)
@@ -497,13 +500,17 @@ sealed class Mlg
 
     public void Click() => PlayClip("hitmarker.mp3", 0.3f);
 
-    public void UiMove() => PlayUi("ui-back.mp3", 0.4f);
+    public void UiMove() => PlayUi("ui-confirm.mp3", 0.4f);
 
-    public void UiMoveSoft() => PlayUi("ui-back.mp3", 0.12f);
+    public void UiMoveSoft() => PlayUi("ui-confirm.mp3", 0.12f);
 
-    public void UiConfirm() => PlayUi("ui-move.mp3", 0.46f);
+    public void UiConfirm() => PlayUi("ui-back.mp3", 0.46f);
 
-    public void UiBack() => PlayUi("ui-confirm.mp3", 0.4f);
+    public void UiBack() => PlayUi("ui-move.mp3", 0.4f);
+
+    public void UiPause() => PlayUi("ui-move.mp3", 0.58f);
+
+    public void UiShort() => PlayUi("ui-back.mp3", 0.46f);
 
     public void DrawMenuFloaters(Assets assets, Stage stage)
     {

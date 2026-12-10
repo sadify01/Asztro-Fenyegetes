@@ -12,6 +12,8 @@ enum Screen
 
 sealed class Game
 {
+    public const string Version = "0.9.0";
+
     Stage stage = null!;
     Stage ui = null!;
     Assets assets = null!;
@@ -31,6 +33,9 @@ sealed class Game
     readonly double[] nextFire = new double[2];
     readonly float[] gunHeat = new float[2];
     readonly float[] gunLock = new float[2];
+    readonly FlameJet[] flames = [new(), new()];
+    readonly bool[] flameOn = new bool[2];
+    readonly Wrecks wrecks = new();
     List<Enemy> enemies = [];
     List<Arrival> incoming = [];
     List<Pickup> pickups = [];
@@ -84,6 +89,8 @@ sealed class Game
             UiSfx.MoveSoft = mlg.UiMoveSoft;
             UiSfx.Confirm = mlg.UiConfirm;
             UiSfx.Back = mlg.UiBack;
+            UiSfx.Pause = mlg.UiPause;
+            UiSfx.Short = mlg.UiShort;
             mlg.ApplyAudio(settings.Master / 100f, settings.Effects / 100f, settings.Music / 100f, settings.Ui / 100f);
             Reload();
 
@@ -94,9 +101,10 @@ sealed class Game
                 float dt = MathF.Min(GetFrameTime(), 0.05f);
                 bool previewShake = screen == Screen.Settings && settingsScreen.PreviewingShake;
                 float shakeScale = previewShake ? settingsScreen.PreviewShakeScale : settings.ShakeScale;
-                bool mission = screen == Screen.Play || paused;
+                bool mission = MissionLive();
                 bool camera = mission || settings.Mlg || previewShake;
                 mlg.ApplyAudio(settings.Master / 100f, settings.Effects / 100f, settings.Music / 100f, settings.Ui / 100f);
+                settings.PublishDetail();
                 mlg.Update(dt, settings.Mlg, previewShake, ui);
                 float scroll = stage.BaseSpeed * (settings.Mlg ? mlg.ScrollScale : 1f);
                 if (paused)
@@ -186,15 +194,19 @@ sealed class Game
 
     void Reload()
     {
-        bool live = player != null && (screen == Screen.Play || paused);
+        bool live = MissionLive();
         Stage previous = stage;
+        wrecks.Clear();
         assets?.Unload();
         var size = settings.Window;
         stage = Stage.Of(size.Width, size.Height);
         ui = Stage.Of(GetScreenWidth(), GetScreenHeight());
         EnsureFrame();
         assets = Assets.Load(stage);
-        background = new Background(stage);
+        if (background == null)
+            background = new Background(stage);
+        else
+            background.Refit(stage);
         mainMenu = new HomeMenu(ui);
         levelMenu = new MenuList(ui, Level.All.Select((level, index) => $"{index + 1}    {level.Name}").Append("Vissza").ToArray());
         int settingsRow = settingsScreen?.Selected ?? 0;
@@ -293,6 +305,8 @@ sealed class Game
         }
 
         mainMenu.Draw(assets.Glyphs, settings.Mlg ? "MLG FENYEGETÉS" : "Asztro Fenyegetés", "Függőleges küldetések");
+        float versionSize = Math.Clamp(GetScreenHeight() * 0.018f, 13f, 18f);
+        DrawTextEx(assets.Glyphs.For(versionSize), Version, new Vector2(22f, GetScreenHeight() - versionSize - 18f), versionSize, 1f, new Color(176, 184, 196, 150));
         int choice = mainMenu.Update();
         switch (choice)
         {
@@ -378,9 +392,12 @@ sealed class Game
             screen = Screen.Menu;
     }
 
+    bool MissionLive() =>
+        player != null && (screen == Screen.Play || paused || (screen == Screen.Settings && settingsBack == Screen.Play));
+
     void SimulateMission(float dt)
     {
-        if (paused)
+        if (paused || screen == Screen.Settings)
             return;
 
         double now = GetTime();
@@ -407,22 +424,25 @@ sealed class Game
             playerFade = MathF.Max(0f, playerFade - dt);
 
         MoveBullets(dt);
+        wrecks.Update(dt);
         MoveRockets(dt);
         MoveMines();
         MovePickups(dt * pace);
         ReleaseIncoming(dt * pace);
         MoveEnemies(dt * pace, now, allowShots: !ending);
+        bool overResult = won && resultMenu != null && resultMenu.PointerOverControl();
         if (!playerDying)
         {
             player.Update(dt, (settings.Mlg ? mlg.PlayerScale : 1f) * loadout.MoveScale);
             UpdateGuns(dt);
-            bool overResult = won && resultMenu != null && resultMenu.PointerOverControl();
             if (playing && (!ending || won) && !overResult)
             {
                 FireSlot(0, MouseButton.Left, now);
                 FireSlot(1, MouseButton.Right, now);
             }
         }
+
+        UpdateFlames(dt, !playerDying && playing && (!ending || won) && !overResult);
 
         ResolvePickups();
         ResolveHits();
@@ -450,13 +470,10 @@ sealed class Game
         DrawEnemies(time);
         DrawPickups();
         DrawRockets(time);
-        if (playerDying)
-        {
-            if (playerFade > 0f)
-                player.Draw(assets.Fire, time, playerFade);
-        }
-        else
-            player.Draw(assets.Fire, time);
+        DrawFlames(time);
+        if (!playerDying)
+            player.Draw(time);
+        wrecks.Draw();
         if (!playerDying)
             DrawHeat();
     }
@@ -465,13 +482,13 @@ sealed class Game
     {
         bool frozen = won || lost;
         bool openedPause = false;
-        if (IsKeyPressed(KeyboardKey.Escape))
+        if (!frozen && IsKeyPressed(KeyboardKey.Escape))
         {
             paused = !paused;
             openedPause = paused;
             if (paused)
             {
-                UiSfx.PlayBack();
+                UiSfx.PlayPause();
                 pauseMenu = new MenuList(ui, "Folytatás", "Beállítások", "Kilépés");
             }
             else
@@ -544,6 +561,11 @@ sealed class Game
             StartMission(levelIndex + 1);
         else if (choice == (hasNext ? 1 : 0))
             StartMission(levelIndex);
+        else if (choice == (hasNext ? 2 : 1))
+        {
+            settingsBack = Screen.Play;
+            screen = Screen.Settings;
+        }
         else
         {
             mlg.ClearRush();
@@ -556,8 +578,8 @@ sealed class Game
     {
         bool hasNext = won && levelIndex < Level.All.Count - 1;
         var menu = hasNext
-            ? new MenuList(ui, "Következő", "Újra", "Menü")
-            : new MenuList(ui, "Újra", "Menü");
+            ? new MenuList(ui, "Következő", "Újra", "Beállítások", "Menü")
+            : new MenuList(ui, "Újra", "Beállítások", "Menü");
         return menu;
     }
 
@@ -571,6 +593,8 @@ sealed class Game
         mlg.ClearExplosions();
         player = new Player(stage, assets, loadout.MaxHp);
         incoming = Level.All[index].Arrange(stage, settings.EnemyScale, index);
+        foreach (Enemy enemy in enemies)
+            enemy.Release();
         enemies = [];
         pickups = settings.Mlg
             ? Pickup.Scatter(stage, assets, incoming, Level.All[index].SpeedScale)
@@ -582,6 +606,10 @@ sealed class Game
         nextFire[1] = 0;
         gunHeat[0] = gunHeat[1] = 0f;
         gunLock[0] = gunLock[1] = 0f;
+        flames[0].Clear();
+        flames[1].Clear();
+        flameOn[0] = flameOn[1] = false;
+        wrecks.Clear();
         playerDying = false;
         playerFade = 1f;
         lost = false;
@@ -641,7 +669,85 @@ sealed class Game
                     gunLock[slot] = loadout.GunRecover;
                 mlg.Gun();
                 break;
+            case (int)Weapon.Laser:
+                nextFire[slot] = now + loadout.LaserInterval;
+                FireLaser(slot);
+                mlg.Laser();
+                break;
         }
+    }
+
+    void FireLaser(int slot)
+    {
+        int width = Math.Max(2, (int)MathF.Round(stage.BulletWidth * 1.35f));
+        int height = Math.Max(width + 4, (int)MathF.Round(stage.BulletHeight * 2.35f));
+        bool pair = loadout.SlotWeapon(0) == (int)Weapon.Laser && loadout.SlotWeapon(1) == (int)Weapon.Laser;
+        float across = pair ? player.Width * (slot == 0 ? -0.14f : 0.14f) : 0f;
+        Sprite sprite = assets.Sprites.Get("player-bullet.png", width, height);
+        bullets.Add(new Bullet(
+            player.X + (player.Width - width) / 2f + across,
+            player.Y - height * 0.55f,
+            width,
+            height,
+            stage.BulletSpeed * loadout.LaserSpeedScale,
+            1,
+            BulletOwner.Player,
+            loadout.LaserHit,
+            sprite)
+        {
+            Tint = new Color(255, 36, 28, 255),
+        });
+    }
+
+    void UpdateFlames(float dt, bool allow)
+    {
+        bool pair = loadout.SlotWeapon(0) == (int)Weapon.Flame && loadout.SlotWeapon(1) == (int)Weapon.Flame;
+        for (int slot = 0; slot < 2; slot++)
+        {
+            bool armed = loadout.SlotWeapon(slot) == (int)Weapon.Flame;
+            bool held = allow && armed && IsMouseButtonDown(slot == 0 ? MouseButton.Left : MouseButton.Right);
+            flameOn[slot] = held;
+            FlameCone(slot, pair, out float ox, out float oy, out float length, out float muzzle, out _);
+            flames[slot].Tick(dt, held, ox, oy, length, muzzle);
+            if (!armed)
+                continue;
+
+            for (int i = enemies.Count - 1; i >= 0; i--)
+            {
+                Enemy enemy = enemies[i];
+                if (!flames[slot].Touch(enemy.X, enemy.Y, enemy.X + enemy.Width, enemy.Y + enemy.Height, out float power, out float hitX, out float hitY, out float reach))
+                    continue;
+
+                enemy.Sear(hitX, hitY, dt, reach);
+                enemy.Hp -= loadout.FlameDps * dt * power;
+                if (enemy.Hp <= 0f)
+                    Defeat(enemy, new Vector2(hitX, hitY));
+            }
+        }
+    }
+
+    void DrawFlames(float time)
+    {
+        if (player == null)
+            return;
+
+        for (int slot = 0; slot < 2; slot++)
+        {
+            if (!flameOn[slot] && !flames[slot].Busy)
+                continue;
+
+            flames[slot].Draw(time);
+        }
+    }
+
+    void FlameCone(int slot, bool pair, out float ox, out float oy, out float length, out float muzzle, out float tip)
+    {
+        float across = pair ? player.Width * (slot == 0 ? -0.18f : 0.18f) : 0f;
+        ox = player.X + player.Width / 2f + across;
+        oy = player.Y;
+        length = player.Height * loadout.FlameReach;
+        muzzle = player.Width * 0.2f;
+        tip = muzzle + length * 0.3f;
     }
 
     void UpdateGuns(float dt)
@@ -929,10 +1035,14 @@ sealed class Game
             if (enemy.Fading)
             {
                 if (enemy.Fade <= 0f)
+                {
+                    enemy.Release();
                     continue;
+                }
             }
             else if (enemy.Y > stage.Height)
             {
+                enemy.Release();
                 continue;
             }
 
@@ -948,13 +1058,13 @@ sealed class Game
         foreach (Enemy enemy in enemies)
         {
             if (enemy.Fading)
-                enemy.Draw(assets.Fire, time, enemy.Fade);
+                enemy.Draw(time, enemy.Fade);
         }
 
         foreach (Enemy enemy in enemies)
         {
             if (!enemy.Fading)
-                enemy.Draw(assets.Fire, time);
+                enemy.Draw(time);
         }
     }
 
@@ -967,7 +1077,7 @@ sealed class Game
         DrawPickups();
         DrawRockets(time);
         if (playerFade > 0f && !lost)
-            player.Draw(assets.Fire, time, playerFade);
+            player.Draw(time, playerFade);
         DrawHeat();
     }
 
@@ -1082,13 +1192,12 @@ sealed class Game
         bool huge = enemy.Width >= stage.ShipPixels * 2.6f;
         int hitsToLight = boss ? (enemy.Width >= stage.ShipPixels * 3f ? 4 : 3) : 1;
         enemy.Hp -= enemy.Soak(hit.X, hit.Y, amount, hitsToLight);
-        var at = new Vector2(enemy.X + enemy.Width / 2f, enemy.Y + enemy.Height / 2f);
         if (enemy.Hp > 0)
         {
             if (rocket)
             {
-                float span = 90f * Loadout.Max * 0.45f;
-                float t = Math.Clamp((amount - 90f) / span, 0f, 1f);
+                float span = 150f * Loadout.Max * 0.38f;
+                float t = Math.Clamp((amount - 150f) / span, 0f, 1f);
                 mlg.ImpactBlast(hit, stage.ShipPixels * (0.28f + t * 0.62f), settings.Mlg && mlg.Rainbow);
                 if (settings.Mlg)
                     mlg.ShowTarget(hit);
@@ -1096,13 +1205,23 @@ sealed class Game
             else if (settings.Mlg)
                 mlg.Hit(hit);
             if (!rocket)
-                enemy.ApplySlow(loadout.SlowPace, loadout.SlowSeconds);
+                enemy.ApplySlow(loadout.SlowPace, loadout.SlowSeconds, hit.X, hit.Y, stage.ShipPixels * 1.12f / loadout.SlowReach);
             return;
         }
+
+        Defeat(enemy, hit);
+    }
+
+    void Defeat(Enemy enemy, Vector2 hit)
+    {
+        if (enemy.Fading)
+            return;
 
         if (settings.Mlg)
             mlg.Kill(hit);
 
+        bool boss = enemy.Width >= stage.ShipPixels * 1.7f;
+        bool huge = enemy.Width >= stage.ShipPixels * 2.6f;
         int bursts = 1;
         float spread = 0f;
         if (boss)
@@ -1112,14 +1231,12 @@ sealed class Game
             spread = enemy.Width;
         }
 
+        var at = new Vector2(enemy.X + enemy.Width / 2f, enemy.Y + enemy.Height / 2f);
+        wrecks.Break(enemy.Sprite, enemy.X, enemy.Y, enemy.Width, enemy.Height, hit, enemy.IceAt);
         mlg.Explode(at, stage.ShipPixels, bursts, settings.Mlg, boss, huge, settings.Mlg && mlg.Rainbow, spread);
         loadout.Coins += Math.Max(5, (int)(enemy.MaxHp / 15f * loadout.LootScale));
-        if (huge)
-            enemy.BeginFade(2.8f);
-        else if (boss)
-            enemy.BeginFade(2.2f);
-        else
-            enemies.Remove(enemy);
+        enemy.Release();
+        enemies.Remove(enemy);
     }
 
     void KillPlayer()
@@ -1130,9 +1247,11 @@ sealed class Game
         player.Hp = 0;
         playerDying = true;
         playerFade = 1f;
+        var at = new Vector2(player.X + player.Width / 2f, player.Y + player.Height / 2f);
+        wrecks.Break(player.Sprite, player.X, player.Y, player.Width, player.Height, at);
         if (settings.Mlg)
             mlg.Hurt(true);
-        mlg.Explode(new Vector2(player.X + player.Width / 2f, player.Y + player.Height / 2f), player.Width, 1, settings.Mlg, false, colored: settings.Mlg && mlg.Rainbow);
+        mlg.Explode(at, player.Width, 1, settings.Mlg, false, colored: settings.Mlg && mlg.Rainbow);
     }
 
     void ResolveHits()
@@ -1414,7 +1533,7 @@ sealed class Game
 
     static unsafe void ApplyWindowIcon()
     {
-        string path = Path.Combine(AppContext.BaseDirectory, "assets", "icon.ico");
+        string path = Path.Combine(AppPaths.Root, "assets", "icon.ico");
         byte[] file = File.ReadAllBytes(path);
         int offset = BitConverter.ToInt32(file, 18);
         int width = BitConverter.ToInt32(file, offset + 4);

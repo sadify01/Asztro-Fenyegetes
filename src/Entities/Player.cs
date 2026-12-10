@@ -90,6 +90,7 @@ sealed class Player
 
         Health.Hp = Hp;
         Health.Update();
+        burns.Update(dt, Sprite.Mask, Width, Height);
     }
 
     public void Refit(Stage stage, Assets assets, float scale)
@@ -134,13 +135,13 @@ sealed class Player
     {
         float u = (hitX - X) / Math.Max(1f, Width);
         float v = (hitY - Y) / Math.Max(1f, Height);
-        return burns.Apply(u, v, damage, 1, 0.3f);
+        return burns.Apply(u, v, damage, 1, 0.3f, Sprite.Mask);
     }
 
-    public void Draw(Clip fire, float time, float alpha = 1f)
+    public void Draw(float time, float alpha = 1f)
     {
         int tone = (int)(Math.Clamp(alpha, 0f, 1f) * 255f);
         Sprite.Draw(X, Y, new Color(255, 255, 255, tone));
-        burns.Draw(X, Y, Width, Height, alpha, fire, time);
+        burns.Draw(X, Y, Width, Height, alpha, time, Sprite.Mask);
     }
 }

@@ -5,8 +5,8 @@ sealed class Background
     readonly Star[] far;
     readonly Star[] mid;
     readonly Star[] near;
-    readonly int width;
-    readonly int height;
+    int width;
+    int height;
     float time;
 
     public Background(Stage stage)
@@ -17,6 +17,17 @@ sealed class Background
         far = Field(210, 0.9f * pixel, 1.3f * pixel, 150, 0.35f);
         mid = Field(102, 1.3f * pixel, 1.9f * pixel, 200, 0.7f);
         near = Field(42, 1.8f * pixel, 2.6f * pixel, 235, 1f);
+    }
+
+    public void Refit(Stage stage)
+    {
+        float sx = width <= 0 ? 1f : stage.Width / (float)width;
+        float sy = height <= 0 ? 1f : stage.Height / (float)height;
+        width = stage.Width;
+        height = stage.Height;
+        Scale(far, sx, sy);
+        Scale(mid, sx, sy);
+        Scale(near, sx, sy);
     }
 
     public void Update(float baseSpeed, float dt)
@@ -76,6 +87,18 @@ sealed class Background
         }
 
         return stars;
+    }
+
+    static void Scale(Star[] stars, float sx, float sy)
+    {
+        for (int i = 0; i < stars.Length; i++)
+        {
+            Star star = stars[i];
+            star.X *= sx;
+            star.Y *= sy;
+            star.Size *= sx;
+            stars[i] = star;
+        }
     }
 
     void Drift(Star[] stars, float speed, float dt)

@@ -20,6 +20,8 @@ sealed class GameSettings
     public int WindowSize = -1;
     public int Fps;
     public bool ShowFps;
+    public int Particles = 1;
+    public static float Detail { get; private set; } = 1f;
     public readonly List<(int Width, int Height)> Modes = [];
 
     public (int Width, int Height) Window
@@ -91,6 +93,22 @@ sealed class GameSettings
     }
 
     public float ShakeScale => ScaleOf(Shake);
+
+    public float ParticleScale => Particles switch
+    {
+        0 => 0.45f,
+        2 => 1.7f,
+        _ => 1f,
+    };
+
+    public void PublishDetail() => Detail = ParticleScale;
+
+    public static string ParticleName(int level) => level switch
+    {
+        0 => "Alacsony",
+        2 => "Magas",
+        _ => "Közepes",
+    };
 
     public string ShakeName => NameOf(Shake);
 
@@ -164,6 +182,7 @@ sealed class SettingsScreen
         Window,
         Fps,
         ShowFps,
+        Particles,
         Master,
         Effects,
         Music,
@@ -355,6 +374,9 @@ sealed class SettingsScreen
             case RowKind.ShowFps:
                 draft.ShowFps = !draft.ShowFps;
                 return SettingsAction.None;
+            case RowKind.Particles:
+                draft.Particles = (draft.Particles + direction + 3) % 3;
+                return SettingsAction.None;
             default:
                 draft.Difficulty = (draft.Difficulty + direction + 3) % 3;
                 return SettingsAction.None;
@@ -439,6 +461,8 @@ sealed class SettingsScreen
                     ? "A sebesség és a méret ettől nem változik"
                     : focus >= 0 && focus < kinds.Count && kinds[focus] == RowKind.ShowFps
                     ? "A képkockaszám a bal felső sarokban, játék közben"
+                    : focus >= 0 && focus < kinds.Count && kinds[focus] == RowKind.Particles
+                    ? "Mennyi szikra, láng és jég jelenik meg"
                     : focus >= 0 && focus < kinds.Count && kinds[focus] == RowKind.Ui
                         ? "A menük és a gombok hangereje"
                     : focus >= 0 && focus < kinds.Count && IsVolume(kinds[focus])
@@ -458,6 +482,7 @@ sealed class SettingsScreen
         Add(x, ref y, RowKind.Window);
         Add(x, ref y, RowKind.Fps);
         Add(x, ref y, RowKind.ShowFps);
+        Add(x, ref y, RowKind.Particles);
         y += header * 1.15f;
         Add(x, ref y, RowKind.Master);
         Add(x, ref y, RowKind.Effects);
@@ -492,6 +517,7 @@ sealed class SettingsScreen
         RowKind.Window => "Felbontás",
         RowKind.Fps => "Képkocka",
         RowKind.ShowFps => "FPS kijelzés",
+        RowKind.Particles => "Részecskék",
         RowKind.Master => "Fő hangerő",
         RowKind.Effects => "Effektek",
         RowKind.Music => "Zene",
@@ -506,6 +532,7 @@ sealed class SettingsScreen
         RowKind.Window => WindowText(settings),
         RowKind.Fps => GameSettings.FpsNameOf(draft.Fps),
         RowKind.ShowFps => draft.ShowFps ? "Be" : "Ki",
+        RowKind.Particles => GameSettings.ParticleName(draft.Particles),
         RowKind.Shake => GameSettings.NameOf(draft.Shake),
         _ => draft.Difficulty switch
         {
@@ -657,6 +684,7 @@ struct SettingsDraft
     public int WindowSize;
     public int Fps;
     public bool ShowFps;
+    public int Particles;
 
     public static SettingsDraft From(GameSettings settings) => new()
     {
@@ -670,6 +698,7 @@ struct SettingsDraft
         WindowSize = settings.WindowSize,
         Fps = settings.Fps,
         ShowFps = settings.ShowFps,
+        Particles = settings.Particles,
     };
 
     public void CopyTo(GameSettings settings)
@@ -684,6 +713,7 @@ struct SettingsDraft
         settings.WindowSize = WindowSize;
         settings.Fps = Fps;
         settings.ShowFps = ShowFps;
+        settings.Particles = Particles;
     }
 
     public bool Same(SettingsDraft other) =>
@@ -696,5 +726,6 @@ struct SettingsDraft
         && Ui == other.Ui
         && WindowSize == other.WindowSize
         && Fps == other.Fps
-        && ShowFps == other.ShowFps;
+        && ShowFps == other.ShowFps
+        && Particles == other.Particles;
 }

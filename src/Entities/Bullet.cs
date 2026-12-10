@@ -19,6 +19,7 @@ struct Bullet
     public float Drift;
     public float DrawScale;
     public int PierceId;
+    public Color Tint;
     public Sprite Sprite;
 
     public Bullet(float x, float y, int width, int height, float speed, float direction, BulletOwner owner, float damage, Sprite sprite)
@@ -31,6 +32,7 @@ struct Bullet
         Direction = direction;
         Owner = owner;
         Damage = damage;
+        Tint = Color.White;
         Sprite = sprite;
     }
 
@@ -39,12 +41,12 @@ struct Bullet
         float scale = DrawScale > 0f ? DrawScale : 1f;
         if (Drift == 0f && scale == 1f)
         {
-            Sprite.Draw(X, Y);
+            Sprite.Draw(X, Y, Tint);
             return;
         }
 
         float degrees = Drift == 0f ? 0f : MathF.Atan2(Drift, Speed) * (180f / MathF.PI);
-        Sprite.Draw(X + Width / 2f, Y + Height / 2f, Width * scale, Height * scale, degrees, Color.White);
+        Sprite.Draw(X + Width / 2f, Y + Height / 2f, Width * scale, Height * scale, degrees, Tint);
     }
 
     public readonly bool Hits(float otherX, float otherY, int otherWidth, int otherHeight, Mask otherMask)

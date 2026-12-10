@@ -24,7 +24,7 @@ sealed class Assets
 
     public static Assets Load(Stage stage)
     {
-        string directory = Path.Combine(AppContext.BaseDirectory, "assets");
+        string directory = Path.Combine(AppPaths.Root, "assets");
         var sprites = new SpriteCache(directory);
         string fontPath = Path.Combine(directory, "fonts", "Inter-Bold.ttf");
         int uiHeight = Math.Max(1, GetScreenHeight());

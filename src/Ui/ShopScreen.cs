@@ -15,11 +15,33 @@ enum EquipPage
     Upgrades,
 }
 
+enum RowRole
+{
+    Hub,
+    Back,
+    Item,
+    WeaponSlot,
+    WeaponChoice,
+    PowerSlot,
+    PowerChoice,
+    UpgradeTab,
+}
+
+enum PickTarget
+{
+    None,
+    Weapon,
+    Power,
+}
+
 sealed class ShopScreen
 {
     readonly List<Line> left = [];
     readonly List<Line> right = [];
     readonly List<Rectangle> rows = [];
+    readonly List<RowRole> roles = [];
+    readonly List<int> codes = [];
+    readonly List<Line> rowItem = [];
     readonly List<Block> blocks = [];
     readonly List<Caption> captions = [];
 
@@ -39,6 +61,11 @@ sealed class ShopScreen
     float baseHeader;
     int selected;
     int leftCount;
+    int weaponSlot;
+    int powerSlot;
+    int upgradeGroup;
+    int shopFocus = -1;
+    PickTarget picking;
     bool fromPointer;
     int pointed = -1;
     Vector2 mouse;
@@ -80,11 +107,21 @@ sealed class ShopScreen
         if (IsKeyPressed(KeyboardKey.Escape))
         {
             UiSfx.PlayBack();
-            if (page is EquipPage.Hub or EquipPage.Shop)
-                return ShopAction.Back;
+            if (page == EquipPage.Shop && shopFocus >= 0)
+            {
+                shopFocus = -1;
+                selected = 0;
+                return ShopAction.None;
+            }
 
-            Open(EquipPage.Hub);
-            return ShopAction.None;
+            if (page == EquipPage.Loadout && picking != PickTarget.None)
+            {
+                picking = PickTarget.None;
+                selected = 0;
+                return ShopAction.None;
+            }
+
+            return ShopAction.Back;
         }
 
         Build(loadout);
@@ -103,7 +140,6 @@ sealed class ShopScreen
         Ui.Text(font, Title(), width / 2f, height * 0.12f, title, Color.White);
         DrawBalance(font, assets, loadout);
 
-        DrawHeadings(font);
         var quiet = new Color(196, 204, 216, 170);
         foreach (Caption caption in captions)
             Ui.Text(font, caption.Text, caption.X, caption.Y, header, quiet);
@@ -118,14 +154,45 @@ sealed class ShopScreen
                 continue;
             }
 
-            if (IsBack(i))
+            if (i >= roles.Count || roles[i] == RowRole.Back)
             {
                 Ui.Button(rows[i], "Vissza", font, body, on, on ? ButtonKind.Solid : ButtonKind.Ghost);
                 continue;
             }
 
-            (string label, string value) = RowText(loadout, i);
-            Ui.Setting(rows[i], label, value, font, body, on);
+            Line line = rowItem[i];
+            RowRole role = roles[i];
+            if (role == RowRole.UpgradeTab)
+            {
+                bool hot = on || codes[i] == upgradeGroup;
+                Ui.Button(rows[i], line.Label, font, body, hot, hot ? ButtonKind.Solid : ButtonKind.Ghost);
+                continue;
+            }
+
+            if (role is RowRole.WeaponSlot or RowRole.PowerSlot)
+            {
+                Ui.Button(rows[i], $"{line.Label}: {line.Value}", font, body, on, on ? ButtonKind.Solid : ButtonKind.Ghost);
+                continue;
+            }
+
+            if (role is RowRole.WeaponChoice or RowRole.PowerChoice)
+            {
+                string text = line.Value.Length == 0 ? line.Label : $"{line.Label}    {line.Value}";
+                bool locked = role == RowRole.WeaponChoice
+                    ? codes[i] > 0 && !loadout.Owned[codes[i]]
+                    : codes[i] >= 0 && !loadout.PowerOwned[codes[i]];
+                Ui.Button(rows[i], text, font, body, on, locked ? ButtonKind.Locked : on ? ButtonKind.Solid : ButtonKind.Ghost);
+                continue;
+            }
+
+            if (page == EquipPage.Shop && role == RowRole.Item)
+            {
+                DrawRectangleRoundedLinesEx(rows[i], 0.46f, 16, 1.25f, on ? new Color(236, 240, 246, 210) : new Color(220, 226, 234, 70));
+                Ui.Setting(rows[i], line.Label, line.Value, font, body, on);
+                continue;
+            }
+
+            Ui.Setting(rows[i], line.Label, line.Value, font, body, on);
         }
 
         if (Hint(loadout) is string note && rows.Count > 0)
@@ -136,31 +203,12 @@ sealed class ShopScreen
         }
     }
 
-    void DrawHeadings(Glyphs font)
-    {
-        var quiet = new Color(196, 204, 216, 170);
-        if (page == EquipPage.Loadout && rows.Count > Loadout.WeaponNames.Length)
-        {
-            int powers = Loadout.WeaponNames.Length;
-            Ui.Text(font, "Fegyverek", rows[0].X + rows[0].Width / 2f, rows[0].Y - header * 1.15f, header, quiet);
-            Ui.Text(font, "Erők", rows[powers].X + rows[powers].Width / 2f, rows[powers].Y - header * 1.15f, header, quiet);
-            return;
-        }
-
-        if (page == EquipPage.Shop && rows.Count > Loadout.WeaponNames.Length)
-        {
-            int powers = Loadout.WeaponNames.Length - 1;
-            Ui.Text(font, "Fegyverek", rows[0].X + rows[0].Width / 2f, rows[0].Y - header * 1.15f, header, quiet);
-            Ui.Text(font, "Erők", rows[powers].X + rows[powers].Width / 2f, rows[powers].Y - header * 1.15f, header, quiet);
-            return;
-        }
-
-    }
-
     void Open(EquipPage next)
     {
         page = next;
         selected = 0;
+        picking = PickTarget.None;
+        shopFocus = -1;
     }
 
     ShopAction UpdateHub()
@@ -179,59 +227,145 @@ sealed class ShopScreen
 
     ShopAction UpdateLoadout(Loadout loadout)
     {
-        MoveVertical(rows.Count);
+        MoveSpatial();
         FollowPointer();
-        int direction = Direction();
         int hovered = Hovered();
-        bool activate = Activated(hovered);
-        if (direction != 0 && !activate)
-            UiSfx.PlayMove();
-        if (selected == rows.Count - 1)
-            return activate ? BackFromPage() : ShopAction.None;
-        if (direction == 0 && !activate)
+        if (selected >= 0 && selected < roles.Count && ChoiceLocked(loadout, roles[selected], codes[selected]))
+            return ShopAction.None;
+        if (!Activated(hovered) || selected < 0 || selected >= roles.Count)
             return ShopAction.None;
 
-        int step = direction != 0 ? direction : 1;
-        if (selected < Loadout.WeaponNames.Length)
-            loadout.CycleWeaponAssign(selected, step);
-        else
-            loadout.CyclePowerAssign(selected - Loadout.WeaponNames.Length, step);
-        return ShopAction.None;
+        int code = codes[selected];
+        switch (roles[selected])
+        {
+            case RowRole.Back:
+                if (picking != PickTarget.None)
+                {
+                    selected = picking == PickTarget.Weapon ? weaponSlot : 2 + powerSlot;
+                    picking = PickTarget.None;
+                    return ShopAction.None;
+                }
+
+                return BackFromPage();
+            case RowRole.WeaponSlot:
+                weaponSlot = code;
+                picking = PickTarget.Weapon;
+                selected = 0;
+                return ShopAction.None;
+            case RowRole.PowerSlot:
+                powerSlot = code;
+                picking = PickTarget.Power;
+                selected = 0;
+                return ShopAction.None;
+            case RowRole.WeaponChoice:
+                ChooseWeapon(loadout, code);
+                return ShopAction.None;
+            case RowRole.PowerChoice:
+                ChoosePower(loadout, code);
+                return ShopAction.None;
+            default:
+                return ShopAction.None;
+        }
+    }
+
+    void ChooseWeapon(Loadout loadout, int weapon)
+    {
+        if (weapon < 0)
+        {
+            if (weaponSlot == 1)
+                loadout.EquipWeapon(1, -1);
+        }
+        else if (weapon == 0 || loadout.Owned[weapon])
+            loadout.EquipWeapon(weaponSlot, weapon);
+
+        int slot = weaponSlot;
+        picking = PickTarget.None;
+        selected = slot;
+    }
+
+    void ChoosePower(Loadout loadout, int power)
+    {
+        if (power < 0)
+            loadout.EquipPower(powerSlot, -1);
+        else if (loadout.PowerOwned[power])
+            loadout.EquipPower(powerSlot, power);
+
+        int slot = powerSlot;
+        picking = PickTarget.None;
+        selected = 2 + slot;
     }
 
     ShopAction UpdateList(Loadout loadout)
     {
-        if (right.Count > 0)
-            MoveColumns();
-        else
-            MoveVertical(rows.Count);
-
+        MoveSpatial();
         FollowPointer();
         int hovered = Hovered();
-        if (!Activated(hovered))
+        bool activate = Activated(hovered);
+        if (selected < 0 || selected >= roles.Count)
             return ShopAction.None;
+        if (roles[selected] == RowRole.UpgradeTab)
+        {
+            if (activate)
+                upgradeGroup = codes[selected];
+            return ShopAction.None;
+        }
+
+        if (!activate)
+            return ShopAction.None;
+        if (page == EquipPage.Shop && shopFocus >= 0)
+        {
+            if (IsBack(selected))
+            {
+                shopFocus = -1;
+                selected = 0;
+                return ShopAction.None;
+            }
+
+            return Upgrade(loadout, rowItem[selected].Code) ? ShopAction.Bought : ShopAction.None;
+        }
+
         if (IsBack(selected))
             return BackFromPage();
 
-        Line line = ItemAt(selected);
+        Line line = rowItem[selected];
         if (page == EquipPage.Shop)
+        {
+            if (ShopOwned(loadout, line.Code))
+            {
+                shopFocus = line.Code;
+                selected = 0;
+                return ShopAction.None;
+            }
+
             return Buy(loadout, line) ? ShopAction.Bought : ShopAction.None;
+        }
 
         return Upgrade(loadout, line.Code) ? ShopAction.Bought : ShopAction.None;
     }
 
+    static bool ChoiceLocked(Loadout loadout, RowRole role, int code) => role switch
+    {
+        RowRole.WeaponChoice => code > 0 && !loadout.Owned[code],
+        RowRole.PowerChoice => code >= 0 && !loadout.PowerOwned[code],
+        _ => false,
+    };
+
+    static bool ShopOwned(Loadout loadout, int code)
+    {
+        if (code == 100 || code == 0)
+            return true;
+        if (code < 10)
+            return loadout.Owned[code];
+        return code < 20 && loadout.PowerOwned[code - 10];
+    }
+
     public void ShowShop() => Open(EquipPage.Shop);
 
-    public void ShowGear() => Open(EquipPage.Hub);
+    public void ShowGear() => Open(EquipPage.Loadout);
 
-    ShopAction BackFromPage()
-    {
-        if (page == EquipPage.Shop)
-            return ShopAction.Back;
+    public void ShowUpgrades() => Open(EquipPage.Upgrades);
 
-        Open(EquipPage.Hub);
-        return ShopAction.None;
-    }
+    ShopAction BackFromPage() => ShopAction.Back;
 
     void Build(Loadout loadout)
     {
@@ -242,6 +376,9 @@ sealed class ShopScreen
         left.Clear();
         right.Clear();
         rows.Clear();
+        roles.Clear();
+        codes.Clear();
+        rowItem.Clear();
         blocks.Clear();
         captions.Clear();
 
@@ -251,11 +388,11 @@ sealed class ShopScreen
                 Place(Stack(3), 3);
                 return;
             case EquipPage.Loadout:
-                PlaceLoadout();
+                PlaceLoadout(loadout);
                 return;
             case EquipPage.Shop:
                 FillShop(loadout);
-                PlaceShop();
+                PlaceShop(loadout);
                 return;
             default:
                 FillUpgrades(loadout);
@@ -266,22 +403,48 @@ sealed class ShopScreen
 
     void FillShop(Loadout loadout)
     {
+        left.Add(new Line("Hajó", "Fejlesztések", 100));
+        left.Add(new Line(Loadout.WeaponNames[0], "Fejlesztések", 0));
         for (int i = 1; i < Loadout.WeaponNames.Length; i++)
-            left.Add(new Line(Loadout.WeaponNames[i], loadout.Owned[i] ? "Megvan" : $"{Loadout.WeaponPrice(i)}", i));
+            left.Add(new Line(Loadout.WeaponNames[i], loadout.Owned[i] ? "Fejlesztések" : $"{Loadout.WeaponPrice(i)} érme", i));
 
         for (int i = 0; i < Loadout.PowerNames.Length; i++)
-            left.Add(new Line(Loadout.PowerNames[i], loadout.PowerOwned[i] ? "Megvan" : $"{Loadout.PowerPrice}", 10 + i));
+            right.Add(new Line(Loadout.PowerNames[i], loadout.PowerOwned[i] ? "Fejlesztések" : $"{Loadout.PowerPrice} érme", 10 + i));
     }
 
     void FillUpgrades(Loadout loadout)
     {
+        if (upgradeGroup == 0)
+        {
+            blocks.Add(new Block("Hajó",
+            [
+                new Line("Életerő", loadout.Offer(Loadout.Whole(loadout.MaxHp), loadout.Health), 3, "A hajó ennyi életponttal indul."),
+                new Line("Hajtómű", loadout.Offer($"+{loadout.MovePercent}%", loadout.Engine), 28, "Ennyivel gyorsabban mozog a hajó. Mindig aktív, nem kell felszerelni."),
+            ]));
+            return;
+        }
+
+        if (upgradeGroup == 2)
+        {
+            blocks.Add(loadout.PowerOwned[0]
+                ? new Block("Fagyasztás",
+                [
+                    new Line("Erősség", loadout.Offer($"−{loadout.SlowPercent}%", loadout.SlowStrength), 20, "A teljes fagy ennyivel lassít. Max szinten megállítja a hajót."),
+                    new Line("Időtartam", loadout.Offer(Loadout.Secs(loadout.SlowHold), loadout.SlowTime), 24, "A fagy eddig tart. Új találat újraindítja."),
+                    new Line("Terjedés", loadout.Offer(Loadout.Secs(loadout.SlowReach), loadout.SlowSpread), 23, "Ennyi idő alatt fagy be teljesen egy normál hajó. A jég ugyanolyan gyorsan terjed a nagyobbakon, ezért azok tovább fagynak."),
+                ])
+                : new Block("Fagyasztás", [new Line("Szint", "Nincs meg", -1, "Először vedd meg a boltban.")]));
+            blocks.Add(PowerBlock(loadout, 1, loadout.Offer($"−{loadout.ArmorPercent}%", loadout.PowerLevel[1]), "Ennyivel kevesebb sebzést kapsz."));
+            blocks.Add(PowerBlock(loadout, 2, loadout.Offer($"+{loadout.LootPercent}%", loadout.PowerLevel[2]), "Ennyivel több érmét dobnak az ellenségek."));
+            return;
+        }
+
         blocks.Add(new Block(Loadout.WeaponNames[0],
         [
             new Line("Tűzgyorsaság", loadout.Offer(Loadout.Secs(loadout.FireCooldown), loadout.Rate), 0, "Ennyi idő telik el két lövés között."),
             new Line("Lövedéksebesség", loadout.Offer($"×{Scale(loadout.ShotSpeedScale)}", loadout.ShotSpeed), 1, "A lövedék sebessége a fejlesztetlenhez képest."),
             new Line("Sebzés", loadout.Offer(Loadout.Whole(loadout.ShotDamageAmount), loadout.ShotDamage), 2, "Egy találat ennyi sebzést okoz."),
         ]));
-        blocks.Add(new Block("Hajó", [new Line("Életerő", loadout.Offer(Loadout.Whole(loadout.MaxHp), loadout.Health), 3, "A hajó ennyi életponttal indul.")]));
         blocks.Add(WeaponBlock(loadout, Loadout.WeaponNames[1], 1, [new Line("Szint", loadout.Offer($"{loadout.SpreadCount}×{Loadout.Whole(loadout.SpreadDamage)}", loadout.SpreadLevel), 4, "Kisebb lövedékek. Ennyi indul, egyenként ennyi sebzéssel, kevesebb, mint a puska lövése.")]));
         blocks.Add(WeaponBlock(loadout, "Átszúró", 2, [new Line("Szint", loadout.Offer(Loadout.Whole(loadout.PierceDamage), loadout.PierceLevel), 5, "Áthalad az ellenségeken, és ennyi sebzést okoz.")]));
         blocks.Add(WeaponBlock(loadout, "Rakéta", 3,
@@ -298,16 +461,17 @@ sealed class ShopScreen
             new Line("Sorozat", loadout.Offer(Loadout.Secs(loadout.GunSprayTime), loadout.GunSpray), 26, "Folyamatos tűz eddig tartható. Utána túlmelegszik."),
             new Line("Hűlés", loadout.Offer(Loadout.Secs(loadout.GunRecover), loadout.GunCool), 27, "Túlmelegedés után eddig nem lehet lőni."),
         ]));
-        blocks.Add(loadout.PowerOwned[0]
-            ? new Block("Lassítás",
-            [
-                new Line("Erősség", loadout.Offer($"−{loadout.SlowPercent}%", loadout.SlowStrength), 20, "A találat ennyivel lassítja az ellenséget."),
-                new Line("Időtartam", loadout.Offer(Loadout.Secs(1.6f + loadout.SlowTime * 0.7f), loadout.SlowTime), 24, "A lassítás eddig tart. Új találat újraindítja."),
-            ])
-            : new Block("Lassítás", [new Line("Szint", "Nincs meg", -1, "Először vedd meg a boltban.")]));
-        blocks.Add(PowerBlock(loadout, 1, loadout.Offer($"−{loadout.ArmorPercent}%", loadout.PowerLevel[1]), "Ennyivel kevesebb sebzést kapsz."));
-        blocks.Add(PowerBlock(loadout, 2, loadout.Offer($"+{loadout.MovePercent}%", loadout.PowerLevel[2]), "Ennyivel gyorsabban mozog a hajó."));
-        blocks.Add(PowerBlock(loadout, 3, loadout.Offer($"+{loadout.LootPercent}%", loadout.PowerLevel[3]), "Ennyivel több érmét dobnak az ellenségek."));
+        blocks.Add(WeaponBlock(loadout, "Lézer", (int)Weapon.Laser,
+        [
+            new Line("Sebzés", loadout.Offer(Loadout.Whole(loadout.LaserHit), loadout.LaserDamage), 30, "Egy lövés ennyi sebzést okoz."),
+            new Line("Sebesség", loadout.Offer($"×{Loadout.Mult(loadout.LaserSpeedScale)}", loadout.LaserSpeed), 32, "A lövedék sebessége. Fejlesztés nélkül is gyorsabb a többi fegyvernél."),
+            new Line("Tűzgyorsaság", loadout.Offer(Loadout.Secs(loadout.LaserInterval), loadout.LaserRate), 31, "Ennyi idő telik el két lövés között."),
+        ]));
+        blocks.Add(WeaponBlock(loadout, "Lángszóró", (int)Weapon.Flame,
+        [
+            new Line("Hatótáv", loadout.Offer($"{Loadout.Mult(loadout.FlameReach)} hajó", loadout.FlameRange), 33, "A láng eddig ér, hajóhosszban. Minden hajót sebez, ami a lángban van."),
+            new Line("Sebzés", loadout.Offer($"{Loadout.Whole(loadout.FlameDps)}/mp", loadout.FlamePower), 34, "Folyamatos sebzés másodpercenként, minden érintett hajón. A láng leolvasztja a jeget."),
+        ]));
     }
 
     static string Scale(float value)
@@ -332,52 +496,188 @@ sealed class ShopScreen
         return new Block(title, [new Line("Szint", "Nincs meg", -1, "Először vedd meg a boltban.")]);
     }
 
-    void PlaceLoadout()
+    void PlaceLoadout(Loadout loadout)
     {
-        int weapons = Loadout.WeaponNames.Length;
-        int powers = Loadout.PowerNames.Length;
-        float h = FitRow(weapons + powers + 1, height * 0.2f, header * 1.15f);
+        if (picking == PickTarget.Weapon)
+        {
+            PlaceWeaponPicker(loadout);
+            return;
+        }
+
+        if (picking == PickTarget.Power)
+        {
+            PlacePowerPicker(loadout);
+            return;
+        }
+
         float x = (width - rowW) / 2f;
-        float y = height * 0.2f;
-        for (int i = 0; i < weapons; i++)
-        {
-            rows.Add(new Rectangle(x, y, rowW, h));
-            y += h + gap;
-        }
-
-        y += header * 1.15f;
-        for (int i = 0; i < powers; i++)
-        {
-            rows.Add(new Rectangle(x, y, rowW, h));
-            y += h + gap;
-        }
-
-        rows.Add(BackAt(y + gap, h));
+        float y = height * 0.24f;
+        captions.Add(new Caption("Fegyverek", width / 2f, y));
+        y += header * 1.35f;
+        AddRow(new Rectangle(x, y, rowW, rowH), RowRole.WeaponSlot, 0, new Line("Bal klikk", loadout.SlotName(0), 0));
+        y += rowH + gap;
+        AddRow(new Rectangle(x, y, rowW, rowH), RowRole.WeaponSlot, 1, new Line("Jobb klikk", loadout.SlotName(1), 1));
+        y += rowH + gap * 2.2f;
+        captions.Add(new Caption("Erők", width / 2f, y));
+        y += header * 1.35f;
+        AddRow(new Rectangle(x, y, rowW, rowH), RowRole.PowerSlot, 0, new Line("Erő 1", loadout.PowerSlotName(0), 0));
+        y += rowH + gap;
+        AddRow(new Rectangle(x, y, rowW, rowH), RowRole.PowerSlot, 1, new Line("Erő 2", loadout.PowerSlotName(1), 1));
+        y += rowH + gap * 1.6f;
+        AddRow(BackAt(y), RowRole.Back, -1, new Line("Vissza", "", -1));
         selected = Math.Clamp(selected, 0, rows.Count - 1);
     }
 
-    void PlaceShop()
+    void PlaceWeaponPicker(Loadout loadout)
     {
-        int weapons = Loadout.WeaponNames.Length - 1;
-        int powers = Loadout.PowerNames.Length;
-        float top = height * 0.2f;
-        float h = FitRow(weapons + powers + 1, top, header * 1.35f);
+        var options = new List<Line>();
+        for (int i = 0; i < Loadout.WeaponNames.Length; i++)
+        {
+            string mark = i > 0 && !loadout.Owned[i]
+                ? "Boltban"
+                : loadout.Slots[weaponSlot] == i ? "Be" : "";
+            options.Add(new Line(Loadout.WeaponNames[i], mark, i));
+        }
+
+        if (weaponSlot == 1)
+            options.Add(new Line("Üres", loadout.Slots[1] < 0 ? "Be" : "", -1));
+
+        PlacePicker(options, RowRole.WeaponChoice);
+    }
+
+    void PlacePowerPicker(Loadout loadout)
+    {
+        var options = new List<Line>();
+        for (int i = 0; i < Loadout.PowerNames.Length; i++)
+        {
+            string mark = !loadout.PowerOwned[i]
+                ? "Boltban"
+                : loadout.PowerSlots[powerSlot] == i ? "Be" : "";
+            options.Add(new Line(Loadout.PowerNames[i], mark, i));
+        }
+
+        options.Add(new Line("Üres", loadout.PowerSlots[powerSlot] < 0 ? "Be" : "", -1));
+        PlacePicker(options, RowRole.PowerChoice);
+    }
+
+    void PlacePicker(List<Line> options, RowRole role)
+    {
+        int count = options.Count + 1;
+        float block = count * rowH + Math.Max(0, count - 1) * gap;
+        float y = MathF.Max(height * 0.2f, (height - block) / 2f);
         float x = (width - rowW) / 2f;
-        float y = top;
-        for (int i = 0; i < weapons; i++)
+        foreach (Line line in options)
         {
-            rows.Add(new Rectangle(x, y, rowW, h));
-            y += h + gap;
+            AddRow(new Rectangle(x, y, rowW, rowH), role, line.Code, line);
+            y += rowH + gap;
         }
 
-        y += header * 1.35f;
-        for (int i = 0; i < powers; i++)
+        AddRow(BackAt(y), RowRole.Back, -1, new Line("Vissza", "", -1));
+        selected = Math.Clamp(selected, 0, rows.Count - 1);
+    }
+
+    static List<Line> UpgradesFor(Loadout loadout, int code)
+    {
+        if (code == 100)
         {
-            rows.Add(new Rectangle(x, y, rowW, h));
-            y += h + gap;
+            return
+            [
+                new Line("Életerő", loadout.Offer(Loadout.Whole(loadout.MaxHp), loadout.Health), 3, "A hajó ennyi életponttal indul."),
+                new Line("Hajtómű", loadout.Offer($"+{loadout.MovePercent}%", loadout.Engine), 28, "Ennyivel gyorsabban mozog a hajó. Mindig aktív."),
+            ];
         }
 
-        rows.Add(BackAt(y + gap, h));
+        if (code >= 10)
+        {
+            int power = code - 10;
+            if (power == 0)
+            {
+                return
+                [
+                    new Line("Erősség", loadout.Offer($"−{loadout.SlowPercent}%", loadout.SlowStrength), 20, "A teljes fagy ennyivel lassít. Max szinten megállítja a hajót."),
+                    new Line("Időtartam", loadout.Offer(Loadout.Secs(loadout.SlowHold), loadout.SlowTime), 24, "A fagy eddig tart. Új találat újraindítja."),
+                    new Line("Terjedés", loadout.Offer(Loadout.Secs(loadout.SlowReach), loadout.SlowSpread), 23, "Ennyi idő alatt fagy be teljesen egy normál hajó. A jég ugyanolyan gyorsan terjed a nagyobbakon, ezért azok tovább fagynak."),
+                ];
+            }
+
+            if (power == 1)
+                return [new Line("Szint", loadout.Offer($"−{loadout.ArmorPercent}%", loadout.PowerLevel[1]), 21, "Ennyivel kevesebb sebzést kapsz.")];
+
+            return [new Line("Szint", loadout.Offer($"+{loadout.LootPercent}%", loadout.PowerLevel[2]), 22, "Ennyivel több érmét dobnak az ellenségek.")];
+        }
+
+        return code switch
+        {
+            0 =>
+            [
+                new Line("Tűzgyorsaság", loadout.Offer(Loadout.Secs(loadout.FireCooldown), loadout.Rate), 0, "Ennyi idő telik el két lövés között."),
+                new Line("Lövedéksebesség", loadout.Offer($"×{Scale(loadout.ShotSpeedScale)}", loadout.ShotSpeed), 1, "A lövedék sebessége a fejlesztetlenhez képest."),
+                new Line("Sebzés", loadout.Offer(Loadout.Whole(loadout.ShotDamageAmount), loadout.ShotDamage), 2, "Egy találat ennyi sebzést okoz."),
+            ],
+            1 => [new Line("Szint", loadout.Offer($"{loadout.SpreadCount}×{Loadout.Whole(loadout.SpreadDamage)}", loadout.SpreadLevel), 4, "Kisebb lövedékek. Ennyi indul, egyenként ennyi sebzéssel.")],
+            2 => [new Line("Szint", loadout.Offer(Loadout.Whole(loadout.PierceDamage), loadout.PierceLevel), 5, "Áthalad az ellenségeken, és ennyi sebzést okoz.")],
+            3 =>
+            [
+                new Line("Újratöltés", loadout.Offer(Loadout.Secs(loadout.RocketReloadTime), loadout.Reload), 7, "Ennyi idő után lőhető újabb rakéta."),
+                new Line("Sebesség", loadout.Offer($"×{Scale(loadout.RocketSpeedScale)}", loadout.RocketSpeed), 8, "A rakéta sebessége a fejlesztetlenhez képest."),
+                new Line("Sebzés", loadout.Offer(Loadout.Whole(loadout.RocketDamageAmount), loadout.RocketDamage), 9, "Találatkor ennyi sebzést okoz."),
+                new Line("Pontosság", loadout.Offer($"×{Scale(loadout.TurnRate)}", loadout.Accuracy), 10, "Ilyen erősen fordul a legnagyobb cél felé."),
+            ],
+            4 => [new Line("Szint", loadout.Offer($"{Loadout.Whole(loadout.MineDamage)} / {loadout.MineCap}", loadout.MineLevel), 6, "Sebzés, és egyszerre ennyi akna lehet kint.")],
+            6 =>
+            [
+                new Line("Sebzés", loadout.Offer(Loadout.Whole(loadout.LaserHit), loadout.LaserDamage), 30, "Egy lövés ennyi sebzést okoz."),
+                new Line("Sebesség", loadout.Offer($"×{Loadout.Mult(loadout.LaserSpeedScale)}", loadout.LaserSpeed), 32, "A lövedék sebessége. Fejlesztés nélkül is gyorsabb a többi fegyvernél."),
+                new Line("Tűzgyorsaság", loadout.Offer(Loadout.Secs(loadout.LaserInterval), loadout.LaserRate), 31, "Ennyi idő telik el két lövés között."),
+            ],
+            7 =>
+            [
+                new Line("Hatótáv", loadout.Offer($"{Loadout.Mult(loadout.FlameReach)} hajó", loadout.FlameRange), 33, "A láng eddig ér, hajóhosszban. Minden hajót sebez, ami a lángban van."),
+                new Line("Sebzés", loadout.Offer($"{Loadout.Whole(loadout.FlameDps)}/mp", loadout.FlamePower), 34, "Folyamatos sebzés másodpercenként, minden érintett hajón. A láng leolvasztja a jeget."),
+            ],
+            _ =>
+            [
+                new Line("Tűzgyorsaság", loadout.Offer(Loadout.Secs(loadout.GunInterval), loadout.GunRate), 25, $"Egy lövés {Loadout.Whole(loadout.GunDamage)} sebzés. Ennyi idő telik el két lövés között."),
+                new Line("Sorozat", loadout.Offer(Loadout.Secs(loadout.GunSprayTime), loadout.GunSpray), 26, "Folyamatos tűz eddig tartható. Utána túlmelegszik."),
+                new Line("Hűlés", loadout.Offer(Loadout.Secs(loadout.GunRecover), loadout.GunCool), 27, "Túlmelegedés után eddig nem lehet lőni."),
+            ],
+        };
+    }
+
+    void PlaceShop(Loadout loadout)
+    {
+        if (shopFocus >= 0)
+        {
+            PlacePicker(UpgradesFor(loadout, shopFocus), RowRole.Item);
+            return;
+        }
+
+        float board = Math.Min(width * 0.82f, 1100f);
+        float colW = (board - gap * 2.2f) / 2f;
+        int tall = Math.Max(left.Count, right.Count);
+        float top = height * 0.19f;
+        float h = FitRow(tall + 1, top, header * 1.5f);
+        float xL = (width - board) / 2f;
+        float xR = xL + colW + gap * 2.2f;
+        captions.Add(new Caption("Hajó és fegyverek", xL + colW / 2f, top));
+        captions.Add(new Caption("Erők", xR + colW / 2f, top));
+        float y = top + header * 1.3f;
+        float bottom = y;
+        for (int i = 0; i < left.Count; i++)
+        {
+            float rowY = y + i * (h + gap);
+            AddRow(new Rectangle(xL, rowY, colW, h), RowRole.Item, left[i].Code, left[i]);
+            bottom = MathF.Max(bottom, rowY + h);
+        }
+
+        for (int i = 0; i < right.Count; i++)
+        {
+            float rowY = y + i * (h + gap);
+            AddRow(new Rectangle(xR, rowY, colW, h), RowRole.Item, right[i].Code, right[i]);
+            bottom = MathF.Max(bottom, rowY + h);
+        }
+
+        AddRow(BackAt(bottom + gap * 1.5f, h), RowRole.Back, -1, new Line("Vissza", "", -1));
         selected = Math.Clamp(selected, 0, rows.Count - 1);
     }
 
@@ -431,8 +731,15 @@ sealed class ShopScreen
             }
         }
 
-        FitColumns(Math.Max(leftRows, rightRows), Math.Max(leftHeads, rightHeads));
-        float top = height * 0.18f;
+        FitColumns(Math.Max(leftRows, rightRows), Math.Max(leftHeads, rightHeads) + 1);
+        float board = Math.Min(width * 0.72f, rowW * 2.2f);
+        float tabW = (board - gap * 2f) / 3f;
+        float tabX = (width - board) / 2f;
+        float top = height * 0.175f;
+        string[] tabs = ["Hajó", "Fegyverek", "Erők"];
+        for (int i = 0; i < tabs.Length; i++)
+            AddRow(new Rectangle(tabX + i * (tabW + gap), top, tabW, rowH), RowRole.UpgradeTab, i, new Line(tabs[i], "", i));
+        top += rowH + gap * 1.8f;
         PlaceColumn(0, 0, split, top);
         if (split < blocks.Count)
             PlaceColumn(1, split, blocks.Count, top);
@@ -447,7 +754,7 @@ sealed class ShopScreen
             after = bottom + gap;
         }
 
-        rows.Add(BackAt(after));
+        AddRow(BackAt(after), RowRole.Back, -1, new Line("Vissza", "", -1));
         selected = Math.Clamp(selected, 0, rows.Count - 1);
     }
 
@@ -462,7 +769,7 @@ sealed class ShopScreen
             y += header * 1.35f;
             foreach (Line line in blocks[i].Lines)
             {
-                rows.Add(new Rectangle(x, y, rowW, rowH));
+                AddRow(new Rectangle(x, y, rowW, rowH), RowRole.Item, line.Code, line);
                 lines.Add(line);
                 y += rowH + gap;
             }
@@ -522,58 +829,136 @@ sealed class ShopScreen
         return (width - pair) / 2f + column * (rowW + gap * 2.4f);
     }
 
-    string Title() => page switch
+    string Title()
     {
-        EquipPage.Loadout => "Felszerelés",
-        EquipPage.Shop => "Bolt",
-        EquipPage.Upgrades => "Fejlesztés",
-        _ => "Felszerelés",
-    };
+        if (page == EquipPage.Shop && shopFocus >= 0)
+            return shopFocus == 100 ? "Hajó" : shopFocus >= 10 ? Loadout.PowerNames[shopFocus - 10] : Loadout.WeaponNames[shopFocus];
+        if (page == EquipPage.Loadout && picking == PickTarget.Weapon)
+            return weaponSlot == 0 ? "Bal klikk" : "Jobb klikk";
+        if (page == EquipPage.Loadout && picking == PickTarget.Power)
+            return powerSlot == 0 ? "Erő 1" : "Erő 2";
+
+        return page switch
+        {
+            EquipPage.Loadout => "Felszerelés",
+            EquipPage.Shop => "Bolt",
+            EquipPage.Upgrades => "Fejlesztések",
+            _ => "Felszerelés",
+        };
+    }
 
     string? Hint(Loadout loadout)
     {
-        if (page == EquipPage.Upgrades && rows.Count > 0 && !IsBack(selected))
+        if (page == EquipPage.Upgrades && selected < roles.Count && roles[selected] == RowRole.Item && rowItem[selected].Detail.Length > 0)
+            return rowItem[selected].Detail;
+
+        if (page == EquipPage.Upgrades && selected < roles.Count && roles[selected] == RowRole.UpgradeTab)
+            return "Egy csoport fejlesztései";
+
+        if (page == EquipPage.Loadout && selected < roles.Count)
         {
-            string detail = ItemAt(selected).Detail;
-            if (detail.Length > 0)
-                return detail;
+            RowRole role = roles[selected];
+            if (role is RowRole.WeaponSlot or RowRole.PowerSlot)
+                return "Megnyitja a választhatókat";
+            if (role is RowRole.WeaponChoice or RowRole.PowerChoice && codes[selected] < 0)
+                return "A hely üres marad";
+            if (role == RowRole.WeaponChoice)
+                return loadout.GearNote(codes[selected]);
+            if (role == RowRole.PowerChoice)
+                return loadout.GearNote(Loadout.WeaponNames.Length + codes[selected]);
+            return picking == PickTarget.None ? "Vissza a menübe" : "Vissza a helyekhez";
         }
 
-        if (page == EquipPage.Loadout && !IsBack(selected))
-            return loadout.GearNote(selected);
+        if (page == EquipPage.Shop && shopFocus >= 0 && selected < rowItem.Count && !IsBack(selected) && rowItem[selected].Detail.Length > 0)
+            return rowItem[selected].Detail;
+
+        if (page == EquipPage.Shop && shopFocus < 0 && selected < rowItem.Count && !IsBack(selected))
+        {
+            Line line = rowItem[selected];
+            if (ShopOwned(loadout, line.Code))
+                return "Megnyitja a fejlesztéseket";
+            if (line.Code < 10)
+                return loadout.GearNote(line.Code);
+            return loadout.GearNote(Loadout.WeaponNames.Length + line.Code - 10);
+        }
 
         return page switch
         {
             EquipPage.Hub => "Enter nyit",
-            EquipPage.Loadout => "Balra és jobbra választ helyet",
-            EquipPage.Shop => "Enter megvesz",
+            EquipPage.Loadout => "Kattints egy helyre, és válassz a listából",
+            EquipPage.Shop => shopFocus < 0 ? "Megszerzett tárgy: Fejlesztések. A többi megvehető" : "Enter fejleszt",
             _ => "Enter fejleszt",
         };
     }
 
-    bool IsBack(int index) => page != EquipPage.Hub && index == rows.Count - 1;
+    bool IsBack(int index) => index >= 0 && index < roles.Count && roles[index] == RowRole.Back;
 
-    Line ItemAt(int index)
+    void AddRow(Rectangle rect, RowRole role, int code, Line line)
     {
-        if (page == EquipPage.Upgrades && right.Count > 0)
-            return index < leftCount ? left[index] : right[index - leftCount];
-
-        return left[index];
+        rows.Add(rect);
+        roles.Add(role);
+        codes.Add(code);
+        rowItem.Add(line);
     }
 
-    (string Label, string Value) RowText(Loadout loadout, int index)
+    void MoveSpatial()
     {
-        if (page == EquipPage.Loadout)
-        {
-            if (index < Loadout.WeaponNames.Length)
-                return (Loadout.WeaponNames[index], loadout.WeaponAssign(index));
+        if (rows.Count == 0)
+            return;
 
-            int power = index - Loadout.WeaponNames.Length;
-            return (Loadout.PowerNames[power], loadout.PowerAssign(power));
+        int dx = 0;
+        int dy = 0;
+        if (IsKeyPressed(KeyboardKey.Left) || IsKeyPressed(KeyboardKey.A))
+            dx = -1;
+        if (IsKeyPressed(KeyboardKey.Right) || IsKeyPressed(KeyboardKey.D))
+            dx = 1;
+        if (IsKeyPressed(KeyboardKey.Up) || IsKeyPressed(KeyboardKey.W))
+            dy = -1;
+        if (IsKeyPressed(KeyboardKey.Down) || IsKeyPressed(KeyboardKey.S))
+            dy = 1;
+        if (dx == 0 && dy == 0)
+            return;
+        if (dy != 0)
+            dx = 0;
+
+        Rectangle here = rows[Math.Clamp(selected, 0, rows.Count - 1)];
+        float cx = here.X + here.Width / 2f;
+        float cy = here.Y + here.Height / 2f;
+        int best = -1;
+        float bestScore = float.MaxValue;
+        for (int i = 0; i < rows.Count; i++)
+        {
+            if (i == selected)
+                continue;
+
+            Rectangle other = rows[i];
+            float ox = other.X + other.Width / 2f - cx;
+            float oy = other.Y + other.Height / 2f - cy;
+            if (dx != 0 && MathF.Sign(ox) != dx)
+                continue;
+            if (dy != 0 && MathF.Sign(oy) != dy)
+                continue;
+            if (dx != 0 && MathF.Abs(ox) < 8f)
+                continue;
+            if (dy != 0 && MathF.Abs(oy) < 8f)
+                continue;
+
+            float along = dx != 0 ? MathF.Abs(ox) : MathF.Abs(oy);
+            float cross = dx != 0 ? MathF.Abs(oy) : MathF.Abs(ox);
+            float score = along + cross * 2.4f;
+            if (score >= bestScore)
+                continue;
+
+            bestScore = score;
+            best = i;
         }
 
-        Line line = ItemAt(index);
-        return (line.Label, line.Value);
+        if (best < 0)
+            return;
+
+        selected = best;
+        fromPointer = false;
+        UiSfx.PlayMove();
     }
 
     static string HubLabel(int index) => index switch
@@ -734,8 +1119,14 @@ sealed class ShopScreen
         20 => loadout.UpgradeSlowStrength(),
         21 => loadout.UpgradePower(1),
         22 => loadout.UpgradePower(2),
-        23 => loadout.UpgradePower(3),
+        23 => loadout.UpgradeSlowSpread(),
         24 => loadout.UpgradeSlowTime(),
+        28 => loadout.UpgradeEngine(),
+        30 => loadout.UpgradeLaserDamage(),
+        31 => loadout.UpgradeLaserRate(),
+        32 => loadout.UpgradeLaserSpeed(),
+        33 => loadout.UpgradeFlameRange(),
+        34 => loadout.UpgradeFlamePower(),
         25 => loadout.UpgradeGunRate(),
         26 => loadout.UpgradeGunSpray(),
         27 => loadout.UpgradeGunCool(),

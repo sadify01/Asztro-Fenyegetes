@@ -25,9 +25,12 @@ sealed class Enemy
     float bulletSpeed;
     readonly float shotCooldown;
     readonly Burns burns = new();
+    readonly Frost frost = new();
     float pace = 1f;
     float slowTarget = 1f;
     float slowLeft;
+    float spreadSpeed;
+    float shotLeft;
 
     Enemy(float x, float y, int width, int height, float damage, float maxHp, float speed, float unit, string image, Sprite sprite, Sprite bulletSprite, int bulletWidth, int bulletHeight, float bulletSpeed, float shotCooldown)
     {
@@ -89,29 +92,52 @@ sealed class Enemy
         Health.Y = Y - 5f;
     }
 
-    public void ApplySlow(float targetPace, float seconds)
+    public void Release() => frost.Release();
+
+    public float IceAt(float u, float v) => frost.IceAt(u, v);
+
+    float FrozenPace() => 1f - (1f - slowTarget) * frost.Cover;
+
+    public void ApplySlow(float targetPace, float seconds, float hitX, float hitY, float pixelsPerSecond)
     {
         if (seconds <= 0f || Fading)
             return;
 
-        slowTarget = Math.Clamp(targetPace, 0.22f, 1f);
+        slowTarget = Math.Clamp(targetPace, 0f, 1f);
         slowLeft = seconds;
+        spreadSpeed = pixelsPerSecond;
+        float u = (hitX - X) / Math.Max(1f, Width);
+        float v = (hitY - Y) / Math.Max(1f, Height);
+        frost.Seed(u, v, Sprite.Mask, !frost.Alive);
+        burns.Quench();
+        pace = FrozenPace();
+    }
+
+    public void Sear(float hitX, float hitY, float dt, float reach)
+    {
+        float u = Math.Clamp((hitX - X) / Math.Max(1f, Width), 0f, 1f);
+        float v = Math.Clamp((hitY - Y) / Math.Max(1f, Height), 0f, 1f);
+        frost.Scorch(dt, u, v, reach, X, Y, Width, Height, Sprite.Mask, 1f - slowTarget);
+        burns.Ignite(u, v, Sprite.Mask, dt * 1.7f, MathF.Max(Width, Height));
+        pace = FrozenPace();
     }
 
     public void Update(float dt)
     {
         if (slowLeft > 0f)
-        {
             slowLeft = MathF.Max(0f, slowLeft - dt);
-            if (slowLeft <= 0f)
-                slowTarget = 1f;
-        }
 
-        float target = slowLeft > 0f ? slowTarget : 1f;
-        pace += (target - pace) * (1f - MathF.Exp(-dt * 7f));
-        if (MathF.Abs(target - pace) < 0.004f)
-            pace = target;
+        bool freezing = slowLeft > 0f;
+        frost.Update(dt, freezing, X, Y, Width, Height, spreadSpeed, Sprite.Mask);
+        if (frost.Cover > 0.02f)
+            burns.Quench(frost.IceAt);
+        burns.Update(dt, Sprite.Mask, Width, Height);
+        if (!freezing && frost.Cover <= 0.001f)
+            slowTarget = 1f;
 
+        pace = FrozenPace();
+        if (shotLeft > 0f)
+            shotLeft = MathF.Max(0f, shotLeft - dt * pace);
         Y += Speed * pace * dt;
         Health.X = X;
         Health.Y = Y - Height * 0.08f;
@@ -134,12 +160,13 @@ sealed class Enemy
         Fade = fadeDuration <= 0f ? 0f : Math.Clamp(fadeLeft / fadeDuration, 0f, 1f);
     }
 
-    public Bullet? Shoot(double now, bool canShoot, float cooldownScale = 1f)
+    public Bullet? Shoot(double now, bool canShoot)
     {
-        if (Fading || !canShoot || now - LastShotTime < shotCooldown * cooldownScale)
+        if (Fading || !canShoot || pace <= 0.02f || shotLeft > 0f)
             return null;
 
         LastShotTime = now;
+        shotLeft = shotCooldown;
         return new Bullet(
             X + (Width - bulletWidth) / 2f,
             Y + Height - bulletHeight / 2f,
@@ -157,14 +184,15 @@ sealed class Enemy
         float u = (hitX - X) / Math.Max(1f, Width);
         float v = (hitY - Y) / Math.Max(1f, Height);
         float radius = hitsToLight <= 1 ? 0.32f : 0.15f;
-        return burns.Apply(u, v, damage, hitsToLight, radius);
+        return burns.Apply(u, v, damage, hitsToLight, radius, Sprite.Mask);
     }
 
-    public void Draw(Clip fire, float time, float alpha = 1f)
+    public void Draw(float time, float alpha = 1f)
     {
         int tone = (int)(Math.Clamp(alpha, 0f, 1f) * 255f);
         Sprite.Draw(X, Y, new Color(255, 255, 255, tone));
-        burns.Draw(X, Y, Width, Height, alpha, fire, time);
+        frost.Draw(X, Y, Width, Height, alpha, Sprite.Mask);
+        burns.Draw(X, Y, Width, Height, alpha, time, Sprite.Mask);
         if (!Fading && Hp != MaxHp)
             Health.Draw();
     }
