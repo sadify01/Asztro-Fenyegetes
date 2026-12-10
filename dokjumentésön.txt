@@ -14,4 +14,61 @@ end goal:
 normális főmenü
 hangefektek
 örs fenyegetés dlc
+MLG fenyegetés dlc
 brtutal ultrarealistic grapicsh
+
+
+
+
+ASZTRO FENYEGETÉS
+Egy 2D-s egyszerű shooter ami az kozmoszban játszódik. Ellenséges űrhajók eliminálásával van továbbhaladás és játékbeli zseton szerzés ami fejlesztésekre költhető imént új fegyverek vásárlására vala.
+Funkciók:
+  Főmenü:
+    beállítások:
+      felbontás
+      fő hangerő
+      hang effekciók
+      zene bona
+      felület
+      fps megjelenítése
+      képkockák másodpercenként
+      rázás:
+        ki/enyhe/közepes/durva/őrült
+      nehézség:
+        könnyű/normál/nehéz
+  játék:
+      ellenfelek:
+        lil dihstroyer
+        mid dihstroyer 
+        big dihstroyer
+        giant destroyer
+        pajzán dihstroyer
+        esszencia dihstroyer
+      szintek:
+        örjárat
+        rajzás
+        ostrom
+        anyu hív
+        kozmikus hűtő
+        elveszett dzsípíesz
+        holdi menza
+        túlsok lézer
+        teljes küldetés
+      bolt:
+        fegyverek:
+          AKNA
+          sörétes
+          átszúró
+          puska
+          gépfegyver
+          rakétaaa
+        erők:
+          lassítás + fejlesztések 5lvl 
+          páncél + fejlesztések 5lvl
+          zsákmány + fejlesztések 5lvl
+          hajtómű + fejlesztések 5lvl
+      felszerelés:
+          felszerelés:
+            konkrétan
+        fejlesztések heló  
+        
